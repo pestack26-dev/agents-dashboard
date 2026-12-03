@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { AGENT_STATES, REVIEW_KINDS, type ReviewKind, type ThreadEntry, type Verdict } from '../../shared/agents';
+import { AGENT_STATES, EFFORTS, MODELS, REVIEW_KINDS, issueRunSettings, type ReviewKind, type ThreadEntry, type Verdict } from '../../shared/agents';
 import type { GraphNode } from '../../shared/types';
 import { api, type DispatchResult, type Readiness } from '../api';
 import { focusNode } from '../graph/Scene';
@@ -34,12 +34,14 @@ export function AgentSection({ n }: { n: GraphNode }) {
   const [err, setErr] = useState<string | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [note, setNote] = useState('');
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState<DispatchResult | null>(null);
   const can = pickable(n);
 
   useEffect(() => {
-    setReady(null); setErr(null); setConfirm(false); setNote(''); setSent(null);
+    setReady(null); setErr(null); setConfirm(false); setNote(''); setModel(''); setEffort(''); setSent(null);
     if (!can) return;
     let live = true;
     getReadiness(repo, n.issue, true).then((r) => live && setReady(r)).catch((e) => live && setErr((e as Error).message));
@@ -62,6 +64,7 @@ export function AgentSection({ n }: { n: GraphNode }) {
           {run && <time>{ago(run.since)}</time>}
         </div>
         {run?.note && <p className="note">{run.note}</p>}
+        <RunSettingsLine labels={n.labels} />
         <div className="agentline"><span className="note">Fresh reviewers</span><ReviewPips reviews={n.agent.reviews} big /></div>
         <AgentThread repo={repo} issue={n.issue} />
       </section>
@@ -73,6 +76,7 @@ export function AgentSection({ n }: { n: GraphNode }) {
         <div className="eyebrow">Claude agent</div>
         <div className="agentline"><span className="agent-dot" data-state="queued" /><b>Queued</b>
           <span>{queued?.waitingOn.length ? `waiting on ${queued.waitingOn.map((x) => '#' + x).join(', ')}` : sent?.reason ?? 'starts when a slot is free'}</span></div>
+        <RunSettingsLine labels={n.labels} />
         {!orch?.online && <p className="note amb">No orchestrator is running, so nothing will start yet.</p>}
       </section>
     );
@@ -112,7 +116,7 @@ export function AgentSection({ n }: { n: GraphNode }) {
   const send = async () => {
     setBusy(true); setErr(null);
     try {
-      const { results } = await api.dispatch(repo, [n.issue], note);
+      const { results } = await api.dispatch(repo, [n.issue], note, { model: model || undefined, effort: effort || undefined });
       setSent(results[0]); setConfirm(false);
       if (!results[0].queued) setErr(results[0].reason);
       else useMC.getState().markSent([n.id]);
@@ -130,6 +134,7 @@ export function AgentSection({ n }: { n: GraphNode }) {
         <div className="confirm">
           <label className="note" htmlFor="mc-note">Note for the agent (optional)</label>
           <textarea id="mc-note" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Anything it should know, such as scope or a screen to start with" />
+          <RunPicker model={model} effort={effort} setModel={setModel} setEffort={setEffort} repoModel={g.config.agents?.model} repoEffort={g.config.agents?.effort} />
           <div className="ghbtn">
             <button onClick={() => setConfirm(false)} disabled={busy}>Cancel</button>
             <button className="primary claude" onClick={send} disabled={busy}>{busy ? 'Sending…' : blocked.length ? 'Queue for Claude' : 'Send to Claude'}</button>
@@ -143,6 +148,33 @@ export function AgentSection({ n }: { n: GraphNode }) {
       )}
     </section>
   );
+}
+
+/** Model and effort for this issue's agents; "Repo default" leaves the repo's agents.model / agents.effort in charge. */
+function RunPicker(p: { model: string; effort: string; setModel: (v: string) => void; setEffort: (v: string) => void; repoModel?: string; repoEffort?: string }) {
+  return (
+    <div className="run-picker">
+      <label className="note">Model
+        <select value={p.model} onChange={(e) => p.setModel(e.target.value)}>
+          <option value="">Repo default ({p.repoModel ?? 'Claude Code default'})</option>
+          {MODELS.map((m) => <option key={m} value={m}>{m}</option>)}
+        </select>
+      </label>
+      <label className="note">Effort
+        <select value={p.effort} onChange={(e) => p.setEffort(e.target.value)}>
+          <option value="">Repo default ({p.repoEffort ?? 'high'})</option>
+          {EFFORTS.map((x) => <option key={x} value={x}>{x}</option>)}
+        </select>
+      </label>
+    </div>
+  );
+}
+
+/** The issue's own model and effort (mc:model:*, mc:effort:* labels), when it has any. */
+function RunSettingsLine({ labels }: { labels: string[] }) {
+  const o = issueRunSettings(labels);
+  if (!o.model && !o.effort) return null;
+  return <p className="note">This issue runs on {[o.model, o.effort && `${o.effort} effort`].filter(Boolean).join(', ')} (its own setting, not the repo's).</p>;
 }
 
 /** Bottom dock that appears once nodes are picked: send them all in one go. */

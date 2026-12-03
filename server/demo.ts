@@ -8,7 +8,7 @@ import type { Hono } from 'hono';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildGraph } from '../shared/adapter';
-import { AGENT_STATES, QUEUED_LABEL, agentInfo, dispatchCheck, type AgentState, type OrchestratorStatus } from '../shared/agents';
+import { AGENT_STATES, QUEUED_LABEL, agentInfo, runSettingLabels, dispatchCheck, type AgentState, type OrchestratorStatus } from '../shared/agents';
 import type { RawIssue, RepoConfig, RepoPayload } from '../shared/types';
 
 export const DEMO_REPO = 'northwind/outfitters';
@@ -40,11 +40,11 @@ export function registerDemo(app: Hono, root: string) {
   });
 
   app.post(`/api/repos/${DEMO_REPO}/dispatch`, async (c) => {
-    const body = (await c.req.json().catch(() => ({}))) as { issues?: number[] };
+    const body = (await c.req.json().catch(() => ({}))) as { issues?: number[]; model?: unknown; effort?: unknown };
     const results = (body.issues ?? []).map((n) => {
       const i = byNumber(n);
       if (!i) return { issue: n, queued: false, reason: 'No such issue in the demo.' };
-      if (!i.labels.some((l) => l.name === QUEUED_LABEL)) i.labels.push({ name: QUEUED_LABEL });
+      for (const name of [QUEUED_LABEL, ...runSettingLabels(body)]) if (!i.labels.some((l) => l.name === name)) i.labels.push({ name });
       return { issue: n, queued: true, reason: 'Queued (demo: nothing is sent anywhere).' };
     });
     return c.json({ results });

@@ -26,10 +26,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import {
-  AGENT_STATES, Owner, Owners, QUEUED_LABEL, REPAIR_LABEL, REVIEW_KINDS, STATUS_LABEL, decodeStatus, encodeStatus, owner, owners, setOwnerName,
+  AGENT_STATES, Owner, Owners, QUEUED_LABEL, REPAIR_LABEL, REVIEW_KINDS, STATUS_LABEL, decodeStatus, encodeStatus, issueRunSettings, owner, owners, setOwnerName,
   type AgentState, type AgentsConfig, type OrchestratorStatus, type ReviewKind,
 } from '../shared/agents';
-import { BUSY, requestNote, behindPrs, freeSlots, DEFAULT_BUDGET, LIMIT_RESUME_PROMPT, failingChecks, rankRepairs, repairTurn, nextInterval, overBudget, lostClaim, noWorktreeSlot, nextRank, fastLane, givesUpLock, usageLimit, openQuestion, ownStatusIssue, withEffort, withModel, parseResult, parseSessionId, parseStartOutput, parseVerdict, pickStarts, checkBuckets, closingPr, codeChanged, inSystemService, prCi, restPr, type RestPull, step, wantsRestart, startsCommand, type Action, type Observation, type Run } from './plan';
+import { BUSY, requestNote, behindPrs, freeSlots, DEFAULT_BUDGET, LIMIT_RESUME_PROMPT, failingChecks, rankRepairs, repairTurn, nextInterval, overBudget, lostClaim, noWorktreeSlot, nextRank, fastLane, givesUpLock, usageLimit, openQuestion, ownStatusIssue, withEffort, withModel, authorArgs, parseResult, parseSessionId, parseStartOutput, parseVerdict, pickStarts, checkBuckets, closingPr, codeChanged, inSystemService, prCi, restPr, type RestPull, step, wantsRestart, startsCommand, type Action, type Observation, type Run } from './plan';
 import { MC_MARK, appendDecisions, contextPack, isHuman, parseDecisions, scribePrompt, type Comment, type Decision, type DecisionInput } from './context';
 import { DEFAULT_REVIEWERS, REVIEWER_DENY, REVIEWER_TOOLS, authorPrompt, reviewComment, reviewerPrompt } from './reviewers';
 import { autoMergeProtect, FLAKY_LABEL, checksPending, requiredRuns, HOLD_LABEL, MAIN_FIX_LABEL, flakyIssueBody, mainFixPrompt, mainFixResumePrompt, mainFixStep, losesMainFixLock, mergeCheck, recordFlakes, type Flake, type MainFix } from './autopilot';
@@ -345,8 +345,8 @@ async function answerWaiting(s: State, r: Run, cfg: ReturnType<typeof loadConfig
   const msg = `${peBlock(r.peNotes)} Carry on with the issue accordingly. If you change code, run the checks and push; if ${owner()} said a finding is not to be fixed, reply on the PR with "agent-reply:" and leave the code. If you are still blocked, ask again with an "agent-question:" comment.`;
   r.peNotes = [];
   r.nudged = false;
-  const p = r.sessionId ? claude(r.dir, msg, cfg.claudeArgs, `${r.key}-answer`, r.sessionId)
-    : claude(r.dir, authorPrompt({ issue: r.issue, title: r.title, pack: await pack(s, cfg, r.issue, r.key, r) }) + '\n\n' + msg, cfg.claudeArgs, `${r.key}-answer`);
+  const p = r.sessionId ? claude(r.dir, msg, authorArgs(cfg.claudeArgs, r), `${r.key}-answer`, r.sessionId)
+    : claude(r.dir, authorPrompt({ issue: r.issue, title: r.title, pack: await pack(s, cfg, r.issue, r.key, r) }) + '\n\n' + msg, authorArgs(cfg.claudeArgs, r), `${r.key}-answer`);
   r.pid = p.pid; r.log = p.log;
   r.reviewedSha = null; // review again, even without a new commit: the reviewers now know the maintainer's decision
   r.round = Math.min(r.round, cfg.maxFixRounds - 1); // and allow one more fix round after it
@@ -495,14 +495,15 @@ async function tick(s: State) {
       const out = await run$('bash', ['-lc', cfg.start.replace(/\{n\}/g, String(n))], { cwd: CHECKOUT, maxBuffer: 4 * 1024 * 1024 });
       const where = parseStartOutput(out.stdout + out.stderr);
       if (!where) throw new Error(`couldn't read the worktree from the start command's output:\n${(out.stdout + out.stderr).slice(-600)}`);
-      const a = claude(where.dir, authorPrompt({ issue: n, title: q.title, note: q.note, pack: await pack(s, cfg, n, q.key) }), cfg.claudeArgs, `${q.key}-author`);
+      const own = issueRunSettings(now.labels.map((l) => l.name));
+      const a = claude(where.dir, authorPrompt({ issue: n, title: q.title, note: q.note, pack: await pack(s, cfg, n, q.key) }), authorArgs(cfg.claudeArgs, own), `${q.key}-author`);
       s.runs.push({ issue: n, key: q.key, title: q.title, name: where.name, branch: where.branch, dir: where.dir, state: 'working', round: 0, since: new Date().toISOString(),
-        sessionId: null, log: a.log, pid: a.pid, pr: null, reviewedSha: null, reviews: {}, runs: 1 });
+        sessionId: null, log: a.log, pid: a.pid, pr: null, reviewedSha: null, reviews: {}, runs: 1, ...own });
       delete s.blockedNoted[n];
       // Comments before the start are already in the context pack; only later ones are new decisions.
       s.seen[`run:${n}`] = Math.max(0, ...(await comments(n, null)).map((c) => c.id));
       await labels(n, ['agent-state:working'], [QUEUED_LABEL, 'agent-state:blocked']);
-      note(s, n, `started: agent ${where.name} on ${where.branch}`);
+      note(s, n, `started: agent ${where.name} on ${where.branch}${own.model || own.effort ? ` (${[own.model, own.effort && own.effort + ' effort'].filter(Boolean).join(', ')})` : ''}`);
     } catch (e) {
       const err = e as { stdout?: string; stderr?: string; message: string };
       // start.sh prints why it stopped on stdout (branch or worktree already there, too many worktrees), so keep both.
@@ -639,8 +640,8 @@ async function afterLimit(s: State, r: Run, o: Observation, cfg: ReturnType<type
   if (r.limitResume && !o.authorAlive) {
     r.limitResume = false;
     if (!(await allow(s, cfg, r, 'author'))) return true;
-    const p = r.sessionId ? claude(r.dir, LIMIT_RESUME_PROMPT, cfg.claudeArgs, `${r.key}-resume`, r.sessionId)
-      : claude(r.dir, authorPrompt({ issue: r.issue, title: r.title, pack: await pack(s, cfg, r.issue, r.key, r) }), cfg.claudeArgs, `${r.key}-resume`);
+    const p = r.sessionId ? claude(r.dir, LIMIT_RESUME_PROMPT, authorArgs(cfg.claudeArgs, r), `${r.key}-resume`, r.sessionId)
+      : claude(r.dir, authorPrompt({ issue: r.issue, title: r.title, pack: await pack(s, cfg, r.issue, r.key, r) }), authorArgs(cfg.claudeArgs, r), `${r.key}-resume`);
     r.pid = p.pid; r.log = p.log;
     note(s, r.issue, 'resumed the agent after the usage limit reset');
     return true;
@@ -771,7 +772,7 @@ async function act(s: State, r: Run, a: Action, o: Observation, cfg: ReturnType<
       for (const k of REVIEW_KINDS) {
         const rc = { ...DEFAULT_REVIEWERS[k], ...cfg.reviewers?.[k] };
         const prompt = reviewerPrompt(k, { repo: REPO!, issue: r.issue, title: r.title, pr: o.pr!.number, sha: a.sha, base: `origin/${base}`, sources: rc.sources, scratch, instructions: rc.instructions, pack: ctx });
-        const args = withModel(withEffort(['--allowedTools', ...REVIEWER_TOOLS[k], '--disallowedTools', ...REVIEWER_DENY, ...(rc.claudeArgs ?? [])], cfg.effort), cfg.model);
+        const args = withModel(withEffort(['--allowedTools', ...REVIEWER_TOOLS[k], '--disallowedTools', ...REVIEWER_DENY, ...(rc.claudeArgs ?? [])], r.effort ?? cfg.effort), r.model ?? cfg.model);
         const p = claude(r.dir, prompt, args, `${r.key}-review-${k}`);
         r.reviews[k] = { pid: p.pid, log: p.log, verdict: 'running' };
       }
@@ -804,8 +805,8 @@ async function act(s: State, r: Run, a: Action, o: Observation, cfg: ReturnType<
       if (a.nudge) r.nudged = true;
       if (r.peNotes?.length) { a = { ...a, prompt: `${peBlock(r.peNotes)}\n\n${a.prompt}` }; r.peNotes = []; }
       if (!(await allow(s, cfg, r, 'author'))) return;
-      const p = r.sessionId ? claude(r.dir, a.prompt, cfg.claudeArgs, `${r.key}-fix${r.round}`, r.sessionId)
-        : claude(r.dir, authorPrompt({ issue: r.issue, title: r.title, pack: await pack(s, cfg, r.issue, r.key, r) }) + '\n\n' + a.prompt, cfg.claudeArgs, `${r.key}-fix${r.round}`);
+      const p = r.sessionId ? claude(r.dir, a.prompt, authorArgs(cfg.claudeArgs, r), `${r.key}-fix${r.round}`, r.sessionId)
+        : claude(r.dir, authorPrompt({ issue: r.issue, title: r.title, pack: await pack(s, cfg, r.issue, r.key, r) }) + '\n\n' + a.prompt, authorArgs(cfg.claudeArgs, r), `${r.key}-fix${r.round}`);
       r.pid = p.pid; r.log = p.log;
       await setState(s, r, 'fixing', undefined);
       note(s, r.issue, `round ${r.round}: findings sent back to the agent`);

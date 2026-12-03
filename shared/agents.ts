@@ -10,6 +10,8 @@
  *   mc:orchestrator                 one open issue per orchestrator host, whose body holds its heartbeat
  *   mc:repairing                    the one failing PR (all hosts) whose agent may fix it now
  *   next:<n>                        the backlog groomer's pick for what to start next (1 = first)
+ *   mc:model:<id>                   this issue's agents use that Claude model instead of the repo's "model"
+ *   mc:effort:<level>               this issue's agents use that effort level instead of the repo's "effort"
  */
 import type { RawIssue } from './types';
 
@@ -28,6 +30,31 @@ export const owners = (): string => (/s$/i.test(ownerName) ? `${ownerName}'` : `
 export const Owners = (): string => { const o = owners(); return o.charAt(0).toUpperCase() + o.slice(1); };
 
 export const QUEUED_LABEL = 'mc:queued';
+
+/** Per-issue overrides of the repo's agents.model and agents.effort, as issue labels. */
+export const MODEL_LABEL = 'mc:model:';
+export const EFFORT_LABEL = 'mc:effort:';
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+/** Models offered in Send to Claude; a label can name any other model id too. */
+export const MODELS = ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'] as const;
+const MODEL_RE = /^[a-z0-9][a-z0-9.\-]{0,62}(\[1m\])?$/i;
+export const isEffort = (e: unknown): e is string => typeof e === 'string' && (EFFORTS as readonly string[]).includes(e);
+export const isModelId = (m: unknown): m is string => typeof m === 'string' && MODEL_RE.test(m);
+
+/** The model and effort an issue's labels ask for (mc:model:<id>, mc:effort:<level>); unknown values are ignored. */
+export function issueRunSettings(labels: string[]): { model?: string; effort?: string } {
+  const out: { model?: string; effort?: string } = {};
+  for (const l of labels) {
+    if (l.startsWith(MODEL_LABEL) && isModelId(l.slice(MODEL_LABEL.length))) out.model = l.slice(MODEL_LABEL.length);
+    else if (l.startsWith(EFFORT_LABEL) && isEffort(l.slice(EFFORT_LABEL.length))) out.effort = l.slice(EFFORT_LABEL.length);
+  }
+  return out;
+}
+
+/** Labels that ask for a model and effort on one issue (nothing for "repo default"). */
+export function runSettingLabels(o: { model?: unknown; effort?: unknown }): string[] {
+  return [...(isModelId(o.model) ? [MODEL_LABEL + o.model] : []), ...(isEffort(o.effort) ? [EFFORT_LABEL + o.effort] : [])];
+}
 export const STATUS_LABEL = 'mc:orchestrator';
 /** The one PR, across all hosts, whose agent may fix it now (the repair queue's lock). */
 export const REPAIR_LABEL = 'mc:repairing';

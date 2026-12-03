@@ -85,22 +85,24 @@ export const useMC = create<State>((set, get) => ({
       const p = await api.repo(repo, opts.refresh);
       const graph = buildGraph(p.config, p.issues);
       if (opts.refresh && prev && prev.config.repo === repo) {
+        // Compare each issue with itself by issue number: a key like ABC-2 can be reused by several issues
+        // (an old closed one and a new open one), and matching by key made the closed one look newly done every poll.
         // Report what changed since the last poll as live events.
-        const old = new Map(prev.nodes.map((n) => [n.id, n.status]));
+        const old = new Map(prev.nodes.map((n) => [n.issue, n.status]));
         for (const n of graph.nodes) {
-          const was = old.get(n.id);
+          const was = old.get(n.issue);
           if (was && was !== n.status) get().pushEvent(n, `${n.id} ${n.title} moved to ${graph.config.statuses.find((s) => s.id === n.status)?.label}`);
         }
         // An agent's issue reached done: celebrate it.
-        const oldNode = new Map(prev.nodes.map((n) => [n.id, n]));
+        const oldNode = new Map(prev.nodes.map((n) => [n.issue, n]));
         for (const n of graph.nodes) {
-          const was = oldNode.get(n.id);
+          const was = oldNode.get(n.issue);
           const agent = n.agent.name ?? was?.agent.name;
           if (was && was.stage !== 'merged' && n.stage === 'merged' && agent) get().celebrate(n.id, agent);
         }
-        const oldAgent = new Map(prev.nodes.map((n) => [n.id, n.agent.state]));
+        const oldAgent = new Map(prev.nodes.map((n) => [n.issue, n.agent.state]));
         for (const n of graph.nodes) {
-          const was = oldAgent.get(n.id);
+          const was = oldAgent.get(n.issue);
           if (n.agent.state && was !== undefined && was !== n.agent.state) get().pushEvent(n, `${n.id} agent ${n.agent.name ?? ''}: ${AGENT_STATES[n.agent.state].label}`);
         }
         const live = new Set(graph.nodes.filter((n) => n.stage === 'backlog' && !n.agent.queued && !n.agent.name).map((n) => n.id));

@@ -24,12 +24,12 @@ state, so you can click around everything below. Nothing leaves your machine.
 
 ## What you can do
 
-- **Read the backlog at a glance.** Status flow, test health, aging, completion per module, the "stalest active
-  work". Click any node to read its spec, links, PR and agent state. `I` lists every issue by title; `B` lists what's
+- **Read the backlog at a glance.** Status flow, test health, aging, completion per module, live activity (or the
+  merge queue while PRs wait in it) and the latest merged PRs. Click any node to read its spec, links, PR and agent state. `I` lists every issue by title; `B` lists what's
   blocked.
 - **Assign backlog items to agents.** Click an issue and press **Send to Claude**, or pick several (shift-click in the
   graph, **+** in the Recommended list, or **Add to batch**) and send them together from the dock, with an optional
-  note for the agent.
+  note for the agent. A single issue can also get its own Claude model and effort level.
 - **Let the orchestrator do the rest.** It holds each issue until its "blocked by" issues are done, gives each agent
   its own git worktree and branch, watches it, and has three fresh reviewers (product spec, UI, code) review every
   PR. Findings and red CI go back to the agent for a fix, a few rounds at most.

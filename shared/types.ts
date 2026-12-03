@@ -11,6 +11,8 @@ export interface RawPR {
   url?: string;
   /** ISO time the PR was merged, when known. */
   mergedAt?: string | null;
+  /** GitHub's merge-queue position (lower merges sooner), or null when the PR isn't queued. */
+  queuePosition?: number | null;
 }
 export interface RawIssue {
   number: number;
@@ -85,6 +87,8 @@ export interface GraphNode {
   prMerged: boolean;
   /** ISO time the linked PR was merged, when known. */
   prMergedAt: string | null;
+  /** The linked PR's merge-queue position (lower merges sooner), or null when it isn't queued. */
+  prQueue: number | null;
   loc: number;
   tests: number;
   fail: number;

@@ -37,7 +37,7 @@ query Issues($owner: String!, $name: String!, $cursor: String, $statusField: Str
         assignees(first: 5) { nodes { login } }
         parent { number }
         closedByPullRequestsReferences(first: 5, includeClosedPrs: true) {
-          nodes { number state merged isDraft additions deletions url createdAt mergedAt }
+          nodes { number state merged isDraft additions deletions url createdAt mergedAt mergeQueueEntry { position } }
         }
         projectItems(first: 5) {
           nodes {
@@ -56,7 +56,7 @@ interface IssueNode {
   stateReason: 'COMPLETED' | 'NOT_PLANNED' | 'REOPENED' | null; createdAt: string; closedAt: string | null; updatedAt: string;
   comments: { totalCount: number }; labels: { nodes: { name: string }[] }; milestone: { title: string } | null;
   assignees: { nodes: { login: string }[] }; parent: { number: number } | null;
-  closedByPullRequestsReferences: { nodes: { number: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; merged: boolean; isDraft: boolean; additions: number; deletions: number; url: string; createdAt: string; mergedAt: string | null }[] };
+  closedByPullRequestsReferences: { nodes: { number: number; state: 'OPEN' | 'CLOSED' | 'MERGED'; merged: boolean; isDraft: boolean; additions: number; deletions: number; url: string; createdAt: string; mergedAt: string | null; mergeQueueEntry: { position: number } | null }[] };
   projectItems: { nodes: { fieldValueByName: { name: string; updatedAt: string } | null }[] };
 }
 
@@ -87,7 +87,7 @@ function mapIssue(n: IssueNode): RawIssue {
     state: n.state === 'OPEN' ? 'open' : 'closed',
     stateReason: n.stateReason ? (n.stateReason.toLowerCase() as RawIssue['stateReason']) : null,
     labels: n.labels.nodes, milestone: n.milestone, assignees: n.assignees.nodes, comments: n.comments.totalCount,
-    pull_request: pr ? { number: pr.number, state: pr.state === 'OPEN' ? 'open' : 'closed', merged: pr.merged, draft: pr.isDraft, additions: pr.additions, deletions: pr.deletions, url: pr.url, mergedAt: pr.mergedAt } : null,
+    pull_request: pr ? { number: pr.number, state: pr.state === 'OPEN' ? 'open' : 'closed', merged: pr.merged, draft: pr.isDraft, additions: pr.additions, deletions: pr.deletions, url: pr.url, mergedAt: pr.mergedAt, queuePosition: pr.mergeQueueEntry ? pr.mergeQueueEntry.position : null } : null,
     // Test counts come from CI artifacts (junit.xml); additions are a reasonable proxy for size until those are wired up.
     metrics: { loc: pr ? pr.additions : 0, tests: 0, failing: 0 },
     days_in_status: daysSince(since), project_status: proj?.name ?? null, parent: n.parent?.number ?? null,

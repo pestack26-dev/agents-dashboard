@@ -47,6 +47,8 @@ function InspectorBody({ id }: { id: string | null }) {
     // When GitHub gives no merge time (demo data), days in status is the best clue to when it merged.
     const mergedTime = (x: typeof g.nodes[number]) => (x.prMergedAt ? Date.parse(x.prMergedAt) : Date.now() - x.age * 86_400_000);
     const merged = g.nodes.filter((x) => x.pr && x.prMerged).map((x) => ({ x, t: mergedTime(x) })).sort((a, b) => b.t - a.t).slice(0, 10);
+    // PRs waiting in GitHub's merge queue take the place of Live activity; with an empty queue the feed is back.
+    const queued = g.nodes.filter((x) => x.pr && x.prQueue != null && !x.prMerged).sort((a, b) => a.prQueue! - b.prQueue!);
     return (
       <>
         <div className="empty">
@@ -54,14 +56,22 @@ function InspectorBody({ id }: { id: string | null }) {
           <h3 style={{ marginTop: 8, fontSize: 17 }}>Click any node to read its {noun === 'Feature' ? 'spec' : 'details'}</h3>
           <p className="note" style={{ marginTop: 6 }}>Drag empty space to rotate, drag a node to move it, scroll or pinch to zoom. Switch “Group by” to fly to a new perspective (number keys). Press / to search, [ and ] to collapse the side panels.</p>
         </div>
-        <section>
-          <div className="eyebrow">Live activity
-          </div>
-          <ul className="feed" style={{ marginTop: 6 }}>
-            {s.feed.slice(0, 7).map((f, i) => <li key={i}><i className="sw" style={{ background: sc(f.status) }} /><button onClick={() => s.select(f.id)}>{f.msg}</button><time>{ago(f.at)}</time></li>)}
-            {!s.feed.length && <li className="note">No activity yet.</li>}
-          </ul>
-        </section>
+        {queued.length ? (
+          <section>
+            <div className="eyebrow">Merge queue · {queued.length} PR{queued.length === 1 ? '' : 's'}</div>
+            <ul className="feed" style={{ marginTop: 6 }}>
+              {queued.map((x, i) => <li key={x.id}><i className="sw" style={{ background: sc(x.status) }} /><button onClick={() => s.select(x.id)} title={`PR #${x.pr} · ${x.id}`}><span className="mono">#{x.pr}</span> {x.title}</button><time title="Place in the merge queue">{i === 0 ? 'next' : '#' + (i + 1)}</time></li>)}
+            </ul>
+          </section>
+        ) : (
+          <section>
+            <div className="eyebrow">Live activity</div>
+            <ul className="feed" style={{ marginTop: 6 }}>
+              {s.feed.slice(0, 7).map((f, i) => <li key={i}><i className="sw" style={{ background: sc(f.status) }} /><button onClick={() => s.select(f.id)}>{f.msg}</button><time>{ago(f.at)}</time></li>)}
+              {!s.feed.length && <li className="note">No activity yet.</li>}
+            </ul>
+          </section>
+        )}
         <section>
           <div className="eyebrow">Recently merged PRs</div>
           <ul className="feed" style={{ marginTop: 6 }}>

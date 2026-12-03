@@ -44,8 +44,8 @@ Add an `agents` block to the repo's `.github/control-center.json`:
 | `dispatch` | Shows **Send to Claude** in Mission Control. |
 | `maxParallel` | Agents that run at once on each orchestrator host (default 3; a host can override it with `--max-parallel`). Each agent has its own worktree, dev server and Docker stack, so memory, your Claude plan's limits and CI capacity set the real ceiling. |
 | `maxWorktrees` | Most runs on one host at once, including ones waiting for review, the repair queue or you (default 9, the template start script's limit). Each run keeps its worktree until its PR merges, so no new agent starts past this, instead of the start command failing. |
-| `effort` | Claude Code effort level for every author, reviewer and decision-scribe run: `low`, `medium`, `high`, `xhigh` or `max` (default `high`). Passed as `--effort`, unless `claudeArgs` (or a reviewer's own `claudeArgs`) already sets one. |
-| `model` | Claude model for every author, reviewer and decision-scribe run, such as `claude-opus-5-5`. Passed as `--model`, unless `claudeArgs` (or a reviewer's own `claudeArgs`) already sets one. Default: Claude Code's own default model. |
+| `effort` | Claude Code effort level for every author, reviewer and decision-scribe run: `low`, `medium`, `high`, `xhigh` or `max` (default `high`). Passed as `--effort`, unless `claudeArgs` (or a reviewer's own `claudeArgs`) already sets one. One issue can override it with an `mc:effort:` label. |
+| `model` | Claude model for every author, reviewer and decision-scribe run, such as `claude-opus-5-5`. Passed as `--model`, unless `claudeArgs` (or a reviewer's own `claudeArgs`) already sets one. Default: Claude Code's own default model. One issue can override it with an `mc:model:` label. |
 | `autopilot` | `{ mainFix, flaky, mainGraceMinutes }`: fix a red default branch with a fixer agent, and re-run then stabilize flaky checks. Both default on; the grace period defaults to 10 minutes. |
 | `autoMerge` | `{ enabled, protect, allow }`: merge PRs that meet every safeguard without you, except those touching protected paths (built in, plus `protect` globs). `allow` names built-in globs, written exactly as in `DEFAULT_PROTECT`, that this repo lets the orchestrator merge; it can't release a `protect` glob. Off unless `enabled` is true. |
 | `budget` | The loop railguard's limits: `maxRunsPerIssue` (default 30 Claude runs per issue until you reply), `maxReviewsPerCommit` (default 2 review rounds of the same commit) and `maxRunsPerHour` (default 60 runs per host). |
@@ -55,6 +55,8 @@ Add an `agents` block to the repo's `.github/control-center.json`:
 | `stallMinutes` | No agent output for this long marks it stalled (default 30). |
 | `reviewers.<kind>.sources` | What each reviewer treats as the source of truth. |
 | `decisionsFile` | Where your decisions live (default `docs/product/decisions.md`, created on first use). Every agent and reviewer reads it, and new decisions are appended to it by PR. |
+
+**Per issue.** An issue can use its own model and effort level with the labels `mc:model:<id>` (for example `mc:model:claude-sonnet-5-5`) and `mc:effort:<level>`. Send to Claude has a Model and an Effort picker that add them. They beat the repo's `model` and `effort`, and the model or effort set in `claudeArgs`, for that issue's author runs and its reviewers. A reviewer's own `claudeArgs` still wins for that reviewer. The orchestrator reads them when the agent starts, so changing a label later doesn't affect a running agent.
 
 The Mission Control server's token also needs **Issues: read and write** (fine-grained PAT) so Send to Claude can add the label and comment.
 
@@ -86,8 +88,8 @@ To run more agents than one machine can hold, run the same orchestrator on anoth
 
 ## 3. Send work
 
-- **One issue:** click a backlog node. The Inspector checks its dependencies live. **Send to Claude** queues it, with an optional note for the agent.
-- **A batch:** shift-click nodes in the graph, or press **Add to batch** in the Inspector. The dock at the bottom shows the picked issues and free agent slots. **Send N to Claude** queues them all.
+- **One issue:** click a backlog node. The Inspector checks its dependencies live. **Send to Claude** queues it, with an optional note for the agent and an optional **Model** and **Effort** for this issue alone (they add `mc:model:` and `mc:effort:` labels; **Repo default** adds none). An issue with its own setting says so in its agent box.
+- **A batch:** shift-click nodes in the graph, or press **Add to batch** in the Inspector. The dock at the bottom shows the picked issues and free agent slots. **Send N to Claude** queues them all, on the repo's model and effort (add the labels by hand to change one).
 
 An issue with open "blocked by" issues is queued but held until every blocker is closed. An issue with open sub-issues is refused: send its sub-issues instead.
 
@@ -147,6 +149,8 @@ Every author and reviewer is a brand-new Claude session, so everything it needs 
 | Label | Written by | Meaning |
 |---|---|---|
 | `mc:queued` | Mission Control | Waiting for the orchestrator |
+| `mc:model:<id>` | Mission Control (Send to Claude) or you | This issue's author and reviewers use that Claude model instead of the repo's `model`, such as `mc:model:claude-sonnet-5-5`. Read when its agent starts |
+| `mc:effort:<level>` | Mission Control (Send to Claude) or you | This issue's author and reviewers use that effort level (`low` … `max`) instead of the repo's `effort`. Read when its agent starts |
 | `agent:<name>` | the repo's start script | Which agent holds the issue |
 | `agent-state:<state>` | orchestrator | `blocked`, `working`, `reviewing`, `fixing`, `repair-queued`, `stalled`, `needs-you`, `ready` |
 | `mc:repairing` | orchestrator | The one failing PR (all hosts) whose agent may fix it now, until it is merged |

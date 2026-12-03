@@ -28,6 +28,9 @@ export interface Run {
   note?: string;
   /** Every review verdict so far, so later rounds' fresh reviewers know what was already found. */
   history?: { round: number; kind: ReviewKind; verdict: Verdict; findings: Finding[] }[];
+  /** Model and effort the issue asked for with mc:model:* and mc:effort:* labels when it started; they beat the repo's. */
+  model?: string;
+  effort?: string;
   /** The maintainer's comments not yet passed to the author agent. */
   peNotes?: string[];
   /** The author already got its one "you stopped without a PR" nudge since the maintainer last answered. */
@@ -328,6 +331,23 @@ export function withEffort(args: string[], effort: string | undefined): string[]
 export function withModel(args: string[], model: string | undefined): string[] {
   if (!model || args.some((a) => a === '--model' || a.startsWith('--model='))) return args;
   return [...args, '--model', model];
+}
+
+/** Set a flag's value, replacing any value the arguments already give it (--flag v or --flag=v). */
+export function setArg(args: string[], flag: string, value: string | undefined): string[] {
+  if (!value) return args;
+  const out: string[] = [];
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === flag) { i++; continue; }
+    if (args[i].startsWith(flag + '=')) continue;
+    out.push(args[i]);
+  }
+  return [...out, flag, value];
+}
+
+/** An issue's author run: the repo's arguments, with the issue's own model and effort (mc:model:*, mc:effort:*) winning. */
+export function authorArgs(args: string[], o: { model?: string; effort?: string }): string[] {
+  return setArg(setArg(args, '--effort', o.effort), '--model', o.model);
 }
 
 /**

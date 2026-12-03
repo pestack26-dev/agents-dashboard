@@ -80,5 +80,5 @@ An optional `agents` block turns on **Send to Claude** and configures the orches
 }
 ```
 
-Every other setting (parallel agents, reviewers, fix rounds, budgets, auto-merge) is described in [AGENTS.md](AGENTS.md).
+Every other setting (parallel agents, Claude model and effort, reviewers, fix rounds, budgets, auto-merge) is described in [AGENTS.md](AGENTS.md). Model and effort can also be set per issue with `mc:model:` and `mc:effort:` labels.
 

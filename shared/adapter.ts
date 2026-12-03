@@ -54,7 +54,7 @@ export function normalize(cfg: RepoConfig, raws: RawIssue[]): GraphNode[] {
         id, issue: raw.number, title, text: raw.body.split(RELATED)[0].trim() || '(no description)', body: raw.body,
         status, stage: S.stage, dim, labels: raw.labels.map((l) => l.name), milestone: raw.milestone?.title ?? null,
         who: raw.assignees[0]?.login ?? null, comments: raw.comments, pr: pr ? pr.number : null, prDraft: !!pr?.draft,
-        prMerged: !!pr?.merged, prMergedAt: pr?.mergedAt ?? null,
+        prMerged: !!pr?.merged, prMergedAt: pr?.mergedAt ?? null, prQueue: pr?.queuePosition ?? null,
         loc: raw.metrics.loc, tests: raw.metrics.tests, fail: raw.metrics.failing, age: raw.days_in_status, url: raw.url,
         agent: agentInfo(raw.labels.map((l) => l.name)),
       };

@@ -5,7 +5,7 @@ import { basicAuth } from 'hono/basic-auth';
 import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { buildGraph, detectConfig, validateConfig } from '../shared/adapter';
-import { QUEUED_LABEL, STATUS_LABEL, agentThread, decodeStatus, dispatchCheck, isOnline, mergeStatuses, type OrchestratorStatus } from '../shared/agents';
+import { QUEUED_LABEL, STATUS_LABEL, agentThread, runSettingLabels, decodeStatus, dispatchCheck, isOnline, mergeStatuses, type OrchestratorStatus } from '../shared/agents';
 import type { RepoConfig, RepoPayload, RepoSummary } from '../shared/types';
 import { registerDemo } from './demo';
 import { GitHubError, addComment, addLabels, fetchComments, fetchIssues, fetchReadiness, fetchRepoConfig, fetchStatusBodies } from './github';
@@ -101,7 +101,9 @@ app.post('/api/repos/:owner/:name/dispatch', async (c) => {
   const repo = `${c.req.param('owner')}/${c.req.param('name')}`;
   // JSON only: a cross-site form can't send this content type without a CORS preflight, which we never allow.
   if (!c.req.header('content-type')?.startsWith('application/json')) return c.json({ error: 'Send JSON.' }, 415);
-  const body = (await c.req.json().catch(() => ({}))) as { issues?: unknown; note?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { issues?: unknown; note?: unknown; model?: unknown; effort?: unknown };
+  // Optional per-issue model and effort, sent as mc:model:* / mc:effort:* labels; anything not recognised is dropped.
+  const own = runSettingLabels(body);
   const issues = Array.isArray(body.issues) ? [...new Set(body.issues.filter((n): n is number => Number.isInteger(n) && (n as number) > 0))] : [];
   const note = typeof body.note === 'string' ? body.note.trim().slice(0, 2000) : '';
   if (!REPO_RE.test(repo) || !issues.length || issues.length > 25) return c.json({ error: 'Send between 1 and 25 issue numbers.' }, 400);
@@ -115,7 +117,7 @@ app.post('/api/repos/:owner/:name/dispatch', async (c) => {
       const blockers = r.openBlockers.map((b) => b.number);
       const check = dispatchCheck({ ...r, openBlockers: blockers }, stageOf(payload, n));
       if (!check.ok) { results.push({ issue: n, queued: false, reason: check.reason }); continue; }
-      await addLabels(TOKEN, repo, n, [QUEUED_LABEL]);
+      await addLabels(TOKEN, repo, n, [QUEUED_LABEL, ...own]);
       await addComment(TOKEN, repo, n, [
         `agent-request: mission-control (queued ${new Date().toISOString()})`,
         '',

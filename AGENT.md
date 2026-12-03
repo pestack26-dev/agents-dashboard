@@ -214,13 +214,14 @@ passed, the PR waits for a merge). For more on one issue, read it: `gh issue vie
 | Tell a running agent something ("use the existing API", "stop") | A plain comment on its issue; the agent reads it on its next turn |
 | Prioritize: start this next | `gh issue edit N -R OWNER/NAME --add-label next:1` (`next:1` … `next:5`, lowest starts first, ahead of other queued issues; it also gets its PR fixed sooner). If the label doesn't exist yet, ask before `gh label create next:1 -R OWNER/NAME --force`. Queue the issue too if it isn't. To move others down, change their `next:` labels. |
 | Deprioritize | Remove its `next:N` label. To take it out of the queue entirely, remove `mc:queued`. |
+| Use another model or effort for one issue ("run #12 on Sonnet", "max effort for #12") | Before its agent starts: `gh issue edit 12 -R OWNER/NAME --add-label mc:model:claude-sonnet-5-5` and/or `--add-label mc:effort:max` (`low`, `medium`, `high`, `xhigh`, `max`). Remove any older `mc:model:` / `mc:effort:` label first. It applies to that issue's author and reviewers. A running agent keeps what it started with. |
 | Stop work on one issue | If it is only queued, remove `mc:queued`. If an agent has it, comment on the issue asking the agent to stop; it reads that on its next turn. |
 | Stop or resume all new starts | Comment `hold` (or `resume`) on each host's heartbeat issue. Work already under way carries on. The host replies there. |
 | Restart a host (update it to the latest orchestrator) | Comment `restart` on that host's heartbeat issue. It only works when `restartable` is true in its status (a supervisor starts it again); otherwise tell the user to restart it in its terminal. |
 | Keep a PR from being merged automatically | Add `mc:hold` to the PR |
 | Merge a `ready` PR | Only when the user asks for that PR: `gh pr merge N -R OWNER/NAME --merge` |
 
-Changing agent settings (slots, model, effort, auto-merge) means editing `.github/control-center.json` on the default
+Changing agent settings for the whole repo (slots, model, effort, auto-merge) means editing `.github/control-center.json` on the default
 branch (see [docs/AGENTS.md](docs/AGENTS.md)): propose the change as a PR and ask before pushing.
 
 ## Troubleshooting

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_BUDGET, lostClaim, nextInterval, overBudget, ownStatusIssue, usageLimit, withEffort, withModel } from './plan';
+import { DEFAULT_BUDGET, lostClaim, nextInterval, overBudget, ownStatusIssue, usageLimit, withEffort, withModel, setArg, authorArgs } from './plan';
+import { issueRunSettings, runSettingLabels } from '../shared/agents';
 import { isHuman, MC_MARK } from './context';
 import { reviewComment } from './reviewers';
 import { mergeStatuses, type OrchestratorStatus } from '../shared/agents';
@@ -125,4 +126,14 @@ describe('nextInterval: checks slow down while nothing changes', () => {
   });
   it('goes straight back to the base interval after a change', () => expect(nextInterval(300, true, 60, 300)).toBe(60));
   it('never slows down when the maximum is the base', () => expect(nextInterval(60, false, 60, 60)).toBe(60));
+});
+
+describe('per-issue model and effort', () => {
+  it('reads mc:model:* and mc:effort:* labels', () => expect(issueRunSettings(['type:feature', 'mc:model:claude-sonnet-5-5', 'mc:effort:max'])).toEqual({ model: 'claude-sonnet-5-5', effort: 'max' }));
+  it('ignores an unknown effort and a malformed model', () => expect(issueRunSettings(['mc:effort:huge', 'mc:model:rm -rf /'])).toEqual({}));
+  it('accepts a 1M-context model id', () => expect(issueRunSettings(['mc:model:claude-opus-5-5[1m]']).model).toBe('claude-opus-5-5[1m]'));
+  it('makes labels only for valid choices', () => expect(runSettingLabels({ model: 'claude-opus-5-5', effort: 'nope' })).toEqual(['mc:model:claude-opus-5-5']));
+  it('replaces a flag the repo arguments already set', () => expect(setArg(['-x', '--model', 'a', '--effort=high'], '--model', 'b')).toEqual(['-x', '--effort=high', '--model', 'b']));
+  it("lets the issue's settings beat the repo's", () => expect(authorArgs(['--effort', 'medium', '--model', 'claude-opus-5-5'], { model: 'claude-haiku-5-5', effort: 'max' })).toEqual(['--effort', 'max', '--model', 'claude-haiku-5-5']));
+  it("keeps the repo's settings when the issue has none", () => expect(authorArgs(['--effort', 'medium'], {})).toEqual(['--effort', 'medium']));
 });
