@@ -597,7 +597,11 @@ async function watch(s: State, r: Run, cfg: ReturnType<typeof loadConfig>, lim: 
   if (r.halted) return; // stopped by the railguard: wait for the maintainer's reply
   if (await afterLimit(s, r, o, cfg)) return;
   for (const a of step(r, o, lim)) await act(s, r, a, o, cfg);
-  if (r.state === 'ready' && o.pr?.state === 'open' && cfg.autoMerge?.enabled) await autoMerge(s, r, o, cfg);
+  if (r.state === 'ready' && o.pr?.state === 'open') {
+    // A ready PR that only the maintainer can merge gives up the repair lock, or every failing PR behind it waits on them.
+    const theirs = cfg.autoMerge?.enabled ? await autoMerge(s, r, o, cfg) : true;
+    if (theirs && r.repairing) await releaseRepair(s, r, `${prRef(o.pr.number)} is ready and waits for ${owner()} to merge it`);
+  }
   await answerWaiting(s, r, cfg); // the maintainer may have answered before the issue reached them
 }
 
@@ -944,8 +948,11 @@ async function mainFixer(s: State, cfg: ReturnType<typeof loadConfig>) {
   if (s.mainFix && !s.mainFix.sessionId) s.mainFix.sessionId = parseSessionId(readLog(s.mainFix.log));
 }
 
-/** Merge a ready PR on its own when every safeguard holds (agents.autoMerge; app code only). */
-async function autoMerge(s: State, r: Run, o: Observation, cfg: ReturnType<typeof loadConfig>) {
+/**
+ * Merge a ready PR on its own when every safeguard holds (agents.autoMerge; app code only). Returns true when it waits
+ * for the maintainer (a reason only they can clear), false when it merged or waits for something that clears itself.
+ */
+async function autoMerge(s: State, r: Run, o: Observation, cfg: ReturnType<typeof loadConfig>): Promise<boolean> {
   const pr = o.pr!;
   const p = await forge.pr(pr.number);
   const issue = await forge.issue(r.issue);
@@ -957,7 +964,7 @@ async function autoMerge(s: State, r: Run, o: Observation, cfg: ReturnType<typeo
   });
   if (!verdict.merge) {
     if (r.mergeWhy !== verdict.why) { r.mergeWhy = verdict.why; note(s, r.issue, `not merging ${prRef(pr.number)} on its own: ${verdict.why}`); }
-    return;
+    return !!verdict.maintainer;
   }
   try {
     const res = { sha: await forge.merge(pr.number, p.headRefOid) };
@@ -969,6 +976,7 @@ async function autoMerge(s: State, r: Run, o: Observation, cfg: ReturnType<typeo
   } catch (e) {
     note(s, r.issue, `couldn't merge ${prRef(pr.number)}: ${(e as Error).message.split('\n')[0]}`);
   }
+  return false;
 }
 
 async function heartbeat(s: State, cfg: ReturnType<typeof loadConfig>, queue: { issue: number; key: string; waitingOn: number[] }[]) {

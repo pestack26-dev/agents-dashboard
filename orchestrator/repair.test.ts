@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { mergeCheck } from './autopilot';
 import { givesUpLock, fastLane, failingChecks, rankRepairs, repairTurn, step, type Observation, type Run } from './plan';
 
 const lim = { maxFixRounds: 2, stallMinutes: 30 };
@@ -92,3 +93,19 @@ describe('givesUpLock: a lock holder nobody is fixing', () => {
     expect(givesUpLock('ready')).toBe(false);
   });
 });
+
+describe('mergeCheck: who a ready PR waits for', () => {
+  const base = { enabled: true, state: 'ready', reviewedSha: 'a', headSha: 'a', headBranch: 'agent/7-x', ci: { ok: true, failing: [] },
+    behind: false, conflict: false, labels: [] as string[], files: ['src/a.ts'], protect: ['deploy/**'], peNotes: 0, main: { failing: [] as string[], pending: false } };
+  it('marks reasons only the maintainer can clear, so the PR gives up the repair lock', () => {
+    expect(mergeCheck({ ...base, files: ['deploy/x.sh'] }).maintainer).toBe(true);
+    expect(mergeCheck({ ...base, labels: ['mc:hold'] }).maintainer).toBe(true);
+    expect(mergeCheck({ ...base, enabled: false }).maintainer).toBe(true);
+  });
+  it('keeps the lock while it waits for something that clears itself', () => {
+    expect(mergeCheck({ ...base, behind: true }).maintainer).toBeFalsy();
+    expect(mergeCheck({ ...base, main: { failing: [], pending: true } }).maintainer).toBeFalsy();
+    expect(mergeCheck(base)).toEqual({ merge: true, why: 'every safeguard holds' });
+  });
+});
+

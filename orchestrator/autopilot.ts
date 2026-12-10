@@ -253,18 +253,20 @@ export interface MergeObservation {
 }
 
 /** Whether the orchestrator merges this PR now, and why not. Every safeguard must hold. */
-export function mergeCheck(o: MergeObservation): { merge: boolean; why: string } {
+export function mergeCheck(o: MergeObservation): { merge: boolean; why: string; maintainer?: boolean } {
   const no = (why: string) => ({ merge: false, why });
-  if (!o.enabled) return no('auto-merge is off');
+  // Reasons that only the maintainer can clear: the PR waits for them, not for the orchestrator.
+  const theirs = (why: string) => ({ merge: false, why, maintainer: true });
+  if (!o.enabled) return theirs('auto-merge is off');
   if (o.state !== 'ready') return no('not ready');
   if (o.reviewedSha !== o.headSha) return no('the reviews are for another commit');
   if (!o.ci?.ok) return no('CI is not green');
   if (o.behind || o.conflict) return no('not up to date with the base branch');
-  if (o.labels.includes(HOLD_LABEL)) return no(`${owner()} put ${HOLD_LABEL} on it`);
-  if (o.peNotes > 0) return no(`${owners()} latest comments aren't handled yet`);
-  if (o.headBranch === 'mc/decisions') return no(`the decisions log is merged by ${owner()}`);
+  if (o.labels.includes(HOLD_LABEL)) return theirs(`${owner()} put ${HOLD_LABEL} on it`);
+  if (o.peNotes > 0) return theirs(`${owners()} latest comments aren't handled yet`);
+  if (o.headBranch === 'mc/decisions') return theirs(`the decisions log is merged by ${owner()}`);
   const prot = protectedFiles(o.files, o.protect);
-  if (prot.length) return no(`it changes ${prot.length === 1 ? prot[0] : `${prot.length} files ${owner()} merges (${prot.slice(0, 3).join(', ')}${prot.length > 3 ? ', …' : ''})`}`);
+  if (prot.length) return theirs(`it changes ${prot.length === 1 ? prot[0] : `${prot.length} files ${owner()} merges (${prot.slice(0, 3).join(', ')}${prot.length > 3 ? ', …' : ''})`}`);
   if (o.main.failing.length) return no(`the base branch is red (${o.main.failing.join(', ')})`);
   if (o.main.pending) return no("the base branch's checks are still running");
   return { merge: true, why: 'every safeguard holds' };
