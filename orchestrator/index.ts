@@ -44,6 +44,7 @@ import { summarize, type RunUsage, type UsageSummary } from '../shared/usage';
 import { CLAIM_REFRESH_MS, REREVIEW_LABEL, REVIEWS_CONTEXT, REVIEW_SLOTS, RELEASED, SIGNED_OUT_MS, headsSeen, namedIssue, outsideCandidates, outsideRoom, readStatuses, reviewEnv, reviewState, signedOut, statusText, type Heads, type OutsideReview, type ReviewState } from './outside';
 import { MC_MARK, answeredNote, appendDecisions, commentAuthor, commentedNote, contextPack, isHuman, parseDecisions, scribePrompt, type Comment, type Decision, type DecisionInput } from './context';
 import { availableSkills, missingSkills, skillTools, unusedSkills } from './skills';
+import { aliveAs, isOrchestrator, isRun } from './proc';
 import { DEFAULT_REVIEWERS, REVIEWER_DENY, REVIEWER_TOOLS, authorPrompt, reviewComment, reviewerPrompt } from './reviewers';
 import { assignmentLapsed, hostSettings, isWanted, poolHosts, wantedHosts } from '../shared/hosts';
 import { describeScope, inScope, issueOwners, resolveScope, type IssueScope } from './scope';
@@ -353,7 +354,7 @@ function reserveGuard(s: State, r: Run, o: Observation) {
   const until = spentUntil(readLog(r.log));
   if (!until) return;
   markLimited(t, RESERVE, until);
-  if (o.authorAlive) { stop(r.pid); r.limitResume = true; }
+  if (o.authorAlive) { stop(r.pid, r.log); r.limitResume = true; }
   const what = `#${r.issue}'s agent`;
   moveOn(s, RESERVE, `The reserve Claude account reached ${RESERVE_LIMIT * 100}% of its limit, so ${what} left it`, `new runs (the reserve account is at ${RESERVE_LIMIT * 100}%)`);
 }
@@ -428,11 +429,9 @@ async function ensureLabels() {
 /** Reviewers normally write something every few minutes; this much silence means one is hung. */
 const REVIEW_STALL_MINUTES = 45;
 /** Stop a detached claude run and the commands it started (its own process group). */
-const stop = (pid: number | null) => { if (!pid || !alive(pid)) return; try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } } };
-// A pid alone can be reused once its run has exited (after a restart, a long night), and a reused pid would look like a
-// reviewer that never finishes. Where /proc exists (Linux), the process must also be a claude run.
-const isClaude = (pid: number) => { try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('claude'); } catch { return !existsSync('/proc/self'); } };
-const alive = (pid: number | null) => { if (!pid) return false; try { process.kill(pid, 0); } catch { return false; } return isClaude(pid); };
+const stop = (pid: number | null, log: string) => { if (!pid || !alive(pid, log)) return; try { process.kill(-pid, 'SIGTERM'); } catch { try { process.kill(pid, 'SIGTERM'); } catch { /* gone */ } } };
+/** Is the claude run that writes `log` still running? Its pid may belong to another program by now (proc.ts). */
+const alive = (pid: number | null, log: string) => aliveAs(pid, (p) => isRun(p, log));
 const readLog = (p: string) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 const lastWrite = (p: string) => (existsSync(p) ? statSync(p).mtimeMs : Date.now());
 const quietMinutes = (p: string) => (existsSync(p) ? (Date.now() - statSync(p).mtimeMs) / 60_000 : 0);
@@ -532,7 +531,7 @@ const peBlock = (notes: string[]) => `${Owner()} commented on ${words().name}:\n
 
 /** An issue waiting for the maintainer gets their answer: the author carries on, and the PR is reviewed afresh with the decision in context. */
 async function answerWaiting(s: State, r: Run, cfg: ReturnType<typeof loadConfig>): Promise<boolean> {
-  if ((r.state !== 'needs-you' && r.state !== 'ready') || alive(r.pid) || !r.peNotes?.length) return false;
+  if ((r.state !== 'needs-you' && r.state !== 'ready') || alive(r.pid, r.log) || !r.peNotes?.length) return false;
   // A reply by hand is the maintainer's go-ahead: it clears a railguard stop and gives the issue a fresh budget.
   r.halted = undefined; r.runs = 0; r.reviewRounds = {};
   if (!(await allow(s, cfg, r, 'author'))) return true;
@@ -554,7 +553,7 @@ async function answerWaiting(s: State, r: Run, cfg: ReturnType<typeof loadConfig
 /** A routine question left unanswered for `autoProceed.minutes` is settled by the agent's own recommendation. */
 async function proceedUnanswered(s: State, r: Run, cfg: ReturnType<typeof loadConfig>) {
   const ap = cfg.autoProceed;
-  if (!ap?.minutes || r.state !== 'needs-you' || alive(r.pid) || r.halted || r.peNotes?.length) return;
+  if (!ap?.minutes || r.state !== 'needs-you' || alive(r.pid, r.log) || r.halted || r.peNotes?.length) return;
   const cs = await comments(r.issue, r.pr ?? null);
   const q = agentThread(cs).question;
   const labels = await forge.issue(r.issue).then((i) => i.labels.map((l) => l.name)).catch(() => null);
@@ -577,7 +576,7 @@ const issueUrl = (() => {
 })();
 /** What waits for a person on this run right now. */
 function waitingOn(r: Run, cs: Comment[], cfg: ReturnType<typeof loadConfig>, url: string): Waiting | null {
-  if (r.peNotes?.length || alive(r.pid)) return null; // answered, or the agent is on it
+  if (r.peNotes?.length || alive(r.pid, r.log)) return null; // answered, or the agent is on it
   if (r.state === 'needs-you') {
     const q = agentThread(cs).question;
     if (q?.id !== undefined) return { key: `q:${q.id}`, kind: 'question', title: r.title, url: cs.find((c) => c.id === q.id)?.url ?? url, text: q.body, question: { kind: null, options: [], recommended: null, ...q.question, text: q.body }, q: q.id, askedAt: Date.parse(q.at) };
@@ -640,7 +639,7 @@ async function scribe(s: State, cfg: ReturnType<typeof loadConfig>) {
     return;
   }
   if (s.scribe) {
-    if (alive(s.scribe.pid)) return;
+    if (alive(s.scribe.pid, s.scribe.log)) return;
     const limited = usageLimit(parseResult(readLog(s.scribe.log))?.text, Date.now(), lastWrite(s.scribe.log));
     if (limited) { const log = s.scribe.log; s.decisionInputs.unshift(...s.scribe.inputs); s.scribe = null; limitHit(s, limited, 'the decision scribe', log); return; }
     const res = parseResult(readLog(s.scribe.log));
@@ -1085,7 +1084,7 @@ async function launchOutside(s: State, cfg: ReturnType<typeof loadConfig>, x: Ou
 }
 
 async function stopOutside(x: OutsideReview) {
-  for (const k of REVIEW_KINDS) if (x.reviews[k]?.verdict === 'running') { stop(x.reviews[k]!.pid); delete x.reviews[k]; }
+  for (const k of REVIEW_KINDS) if (x.reviews[k]?.verdict === 'running') { stop(x.reviews[k]!.pid, x.reviews[k]!.log); delete x.reviews[k]; }
   if (x.dir) { await removeWorktree(x.dir, true); x.dir = null; }
 }
 
@@ -1093,9 +1092,9 @@ async function watchOutside(s: State, x: OutsideReview, cfg: ReturnType<typeof l
   const retry: ReviewKind[] = [];
   for (const k of REVIEW_KINDS) {
     const rv = x.reviews[k]; if (!rv || rv.verdict !== 'running') continue;
-    const hung = alive(rv.pid) && quietMinutes(rv.log) >= REVIEW_STALL_MINUTES;
-    if (hung) stop(rv.pid);
-    else if (alive(rv.pid)) continue;
+    const hung = alive(rv.pid, rv.log) && quietMinutes(rv.log) >= REVIEW_STALL_MINUTES;
+    if (hung) stop(rv.pid, rv.log);
+    else if (alive(rv.pid, rv.log)) continue;
     const done = hung ? null : parseResult(readLog(rv.log));
     const limited = usageLimit(done?.text, Date.now(), lastWrite(rv.log));
     if (limited) {
@@ -1141,7 +1140,7 @@ async function finishOutside(s: State, x: OutsideReview) {
 async function observe(r: Run, cfg: AgentsConfig): Promise<Observation> {
   const log = readLog(r.log);
   r.sessionId ??= parseSessionId(log);
-  const authorAlive = alive(r.pid);
+  const authorAlive = alive(r.pid, r.log);
   const issue = await forge.issue(r.issue);
   const prs = await forge.prsByHead(r.branch);
   let p: ForgePull | undefined = runPr(prs, r.since);
@@ -1169,15 +1168,15 @@ async function observe(r: Run, cfg: AgentsConfig): Promise<Observation> {
   for (const k of REVIEW_KINDS) {
     const rv = r.reviews[k]; if (!rv || rv.verdict !== 'running') continue;
     // A reviewer that has written nothing for this long is hung: stop it, and step() starts fresh ones on the head once.
-    if (alive(rv.pid) && quietMinutes(rv.log) >= REVIEW_STALL_MINUTES) {
-      stop(rv.pid);
+    if (alive(rv.pid, rv.log) && quietMinutes(rv.log) >= REVIEW_STALL_MINUTES) {
+      stop(rv.pid, rv.log);
       reviewers[k] = { alive: false, result: null, stalled: true };
       continue;
     }
-    const done = alive(rv.pid) ? null : parseResult(readLog(rv.log));
+    const done = alive(rv.pid, rv.log) ? null : parseResult(readLog(rv.log));
     const limited = usageLimit(done?.text, Date.now(), lastWrite(rv.log));
     if (limited) { limitedUntil = Math.max(limitedUntil ?? 0, limited); limitedReviews.push(k); limitedLog ??= rv.log; continue; }
-    reviewers[k] = { alive: alive(rv.pid), result: done ? parseVerdict(done.text) ?? { verdict: 'fail', findings: [{ title: 'No verdict', detail: `The reviewer finished without a JSON verdict. Its last words: ${done.text.slice(-300)}` }] } : null };
+    reviewers[k] = { alive: alive(rv.pid, rv.log), result: done ? parseVerdict(done.text) ?? { verdict: 'fail', findings: [{ title: 'No verdict', detail: `The reviewer finished without a JSON verdict. Its last words: ${done.text.slice(-300)}` }] } : null };
     // A pass without a skill the team requires is no pass. A fail stands: its findings are real, and the fix is reviewed again.
     const skipped = reviewers[k]!.result?.verdict === 'pass' ? unusedSkills(cfg.reviewers?.[k]?.skills ?? [], readLog(rv.log)) : [];
     if (skipped.length) reviewers[k] = { alive: false, result: null, skipped };
@@ -1340,7 +1339,7 @@ async function act(s: State, r: Run, a: Action, o: Observation, cfg: ReturnType<
     case 'stop-author': {
       // Ask once, then force it if the same process is still there on a later pass.
       if (r.hungStopped === r.pid) { try { if (r.pid) process.kill(-r.pid, 'SIGKILL'); } catch { try { if (r.pid) process.kill(r.pid, 'SIGKILL'); } catch { /* gone */ } } return; }
-      stop(r.pid); r.hungStopped = r.pid;
+      stop(r.pid, r.log); r.hungStopped = r.pid;
       await comment(r.issue, `<!-- mc --> **Stopped a hung agent.** ${a.note}`);
       note(s, r.issue, `stopped the hung author session (pid ${r.pid ?? '?'})`);
       return;
@@ -1391,7 +1390,7 @@ async function act(s: State, r: Run, a: Action, o: Observation, cfg: ReturnType<
     case 'review': {
       if (a.restart) {
         // One reviewer hung, or skipped a required skill: only the reviewers without a verdict on this head start again.
-        for (const k of REVIEW_KINDS) if (r.reviews[k]?.verdict === 'running') { stop(r.reviews[k]!.pid); delete r.reviews[k]; }
+        for (const k of REVIEW_KINDS) if (r.reviews[k]?.verdict === 'running') { stop(r.reviews[k]!.pid, r.reviews[k]!.log); delete r.reviews[k]; }
         (r.reviewRestarts ??= []).push(a.sha);
         const skipped = REVIEW_KINDS.filter((k) => o.reviewers[k]?.skipped);
         note(s, r.issue, skipped.length ? `${skipped.map((k) => `the ${k} reviewer passed without running ${o.reviewers[k]!.skipped!.join(', ')}`).join('; ')}: starting again on ${a.sha.slice(0, 7)}`
@@ -1625,14 +1624,14 @@ async function mainFixer(s: State, cfg: ReturnType<typeof loadConfig>) {
       ci = !runs.check_runs.length || runs.check_runs.some((c) => c.status !== 'completed') ? null : { ok: !failingChecks(runs.check_runs).length, failing: failingChecks(runs.check_runs) };
     }
     fixPr = { number: p.number, state: p.state === 'MERGED' ? 'merged' : p.state === 'OPEN' ? 'open' : 'closed', ci };
-  } else if (f && !alive(f.pid)) {
+  } else if (f && !alive(f.pid, f.log)) {
     // The fixer may have opened its PR: find it by branch.
     const prs = await forge.prsByHead(f.branch).catch(() => []);
     if (prs[0]) { f.pr = prs[0].number; return; }
   }
   const a = mainFixStep({
     failing: m.failing, mainSha: m.sha, redSince: s.mainRedSince ?? null, now: Date.now(), graceMinutes: cfg.autopilot?.mainGraceMinutes ?? 10,
-    fix: f, fixAlive: alive(f?.pid ?? null), fixPr, otherHostFixing: locks.some((i) => i.number !== f?.issue), maxRounds: cfg.maxFixRounds,
+    fix: f, fixAlive: alive(f?.pid ?? null, f?.log ?? ''), fixPr, otherHostFixing: locks.some((i) => i.number !== f?.issue), maxRounds: cfg.maxFixRounds,
   });
   const why = a.do === 'none' ? a.why ?? '' : a.do;
   if (why !== s.mainFixWhy) { s.mainFixWhy = why; if (why && m.failing.length) note(s, f?.issue ?? null, `main fixer: ${why}`); }
@@ -1813,11 +1812,8 @@ async function heartbeat(s: State, cfg: ReturnType<typeof loadConfig>, queue: { 
 // it stops the older one on start, and an orchestrator that finds another's pid in the file exits.
 const PID_FILE = join(HOME, 'orchestrator.pid');
 const ownerPid = () => { try { return Number(readFileSync(PID_FILE, 'utf8').trim()) || null; } catch { return null; } };
-/** Whether a pid is a running orchestrator. alive() is for Claude runs and says no to it where /proc shows what a process is. */
-const orchestrating = (pid: number) => {
-  try { process.kill(pid, 0); } catch { return false; }
-  try { return readFileSync(`/proc/${pid}/cmdline`, 'utf8').includes('orchestrator'); } catch { return !existsSync('/proc/self'); }
-};
+/** Is a running orchestrator still behind this pid? */
+const orchestrating = (pid: number) => aliveAs(pid, isOrchestrator);
 async function takeOver() {
   mkdirSync(HOME, { recursive: true });
   const old = ownerPid();
@@ -1840,12 +1836,11 @@ function stillOwner() {
 /** Waits `seconds`, but checks again sooner, at the base interval, when an agent, reviewer or scribe it started has
  * exited. That needs no GitHub call, so a slowed-down host still reacts to finished work within a minute. */
 async function sleepUntilDue(s: State, seconds: number) {
-  const pids = [...s.runs.flatMap((r) => [r.pid, ...Object.values(r.reviews).map((v) => v?.pid ?? null)]), s.scribe?.pid ?? null,
-    ...(s.outside ?? []).flatMap((x) => Object.values(x.reviews).map((v) => v?.pid ?? null))]
-    .filter((p): p is number => alive(p));
+  const started: { pid: number | null; log: string }[] = [...s.runs.flatMap((r) => [r, ...Object.values(r.reviews)]), ...(s.scribe ? [s.scribe] : []), ...(s.outside ?? []).flatMap((x) => Object.values(x.reviews))];
+  const running = started.filter((p) => alive(p.pid, p.log));
   for (let left = seconds; left > 0; left -= INTERVAL) {
     await new Promise((r) => setTimeout(r, Math.min(left, INTERVAL) * 1000));
-    if (pids.some((p) => !alive(p))) { wait = INTERVAL; return; }
+    if (running.some((p) => !alive(p.pid, p.log))) { wait = INTERVAL; return; }
   }
 }
 
