@@ -64,7 +64,7 @@ Add an `agents` block to the repo's `.github/control-center.json`:
 | `claudeArgs` | Arguments for every author run. The agents run unattended, so allow the commands they need (tests, git, gh) here or in `.claude/settings.json`; anything not allowed is refused. |
 | `maxFixRounds` | Review/CI fix rounds before the issue goes to you (default 2). A finish without a PR uses a round for one nudge. |
 | `stallMinutes` | No agent output for this long marks it stalled (default 30). |
-| `hungMinutes` | No agent output for this long stops its session as hung (default 60, `0` = never). A run with a PR goes on to review and CI fixes; one without gets its one nudge. |
+| `hungMinutes` | No agent output for this long stops its session as hung (default 60, `0` = never). Only a process that is still that same Claude run is stopped: its command and start time are checked, as the system may have given its number to another program. A run with a PR goes on to review and CI fixes; one without gets its one nudge. |
 | `reviewers.<kind>.sources` | What each reviewer treats as the source of truth. |
 | `reviewers.<kind>.skills` | Skills that reviewer must run, e.g. `["code-review", "security-review"]` for `code`. See [Required skills](#required-skills). |
 | `decisionsFile` | Where your decisions live (default `docs/product/decisions.md`, created on first use). Every agent and reviewer reads it, and new decisions are appended to it by PR. |
