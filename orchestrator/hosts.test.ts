@@ -96,10 +96,32 @@ describe("usageLimit: Claude's plan limit is a pause, not a verdict", () => {
     const later = Date.parse('2026-12-02T16:12:31Z');
     expect(usageLimit("You've hit your 5-hour limit · resets 4:10pm (UTC)", later, at)).toBe(later);
     expect(usageLimit("You've hit your 5-hour limit · resets 4:10pm (UTC)", at, at)).toBe(Date.parse('2026-12-02T16:11:00Z'));
-    expect(usageLimit("You've hit your 5-hour limit · resets 1am (America/New_York)", later, at)).toBe(later);
+    expect(usageLimit("You've hit your 5-hour limit · resets 9:10am (America/Denver)", later, at)).toBe(later);
   });
-  it('waits 15 minutes when the message names no UTC reset time', () => {
-    expect(usageLimit("You've hit your 5-hour limit · resets 1am (America/New_York)", now)).toBe(now + 15 * 60_000);
+  it('reads a reset time in the time zone it names', () => {
+    // Only "(UTC)" was read, so a limit that named another zone was tried again every 15 minutes until it reset.
+    const night = Date.parse('2027-01-02T05:38:00Z'); // 10:38 PM on January 1 in Denver
+    expect(usageLimit("You've hit your weekly limit · resets 6am (America/Denver)", night)).toBe(Date.parse('2027-01-02T13:01:00Z'));
+    const morning = Date.parse('2027-01-02T13:30:00Z'); // 6:30 AM there, so the next 6 AM is tomorrow's
+    expect(usageLimit("You've hit your weekly limit · resets 6am (America/Denver)", morning)).toBe(Date.parse('2027-01-03T13:01:00Z'));
+    expect(usageLimit("You've hit your 5-hour limit · resets 1:30am (Asia/Kolkata)", now)).toBe(Date.parse('2026-11-28T20:01:00Z'));
+  });
+  it('uses the offset of the day of the reset when the clocks change before it', () => {
+    const before = Date.parse('2026-03-08T04:00:00Z'); // New York springs forward at 07:00Z
+    expect(usageLimit("You've hit your 5-hour limit · resets 6am (America/New_York)", before)).toBe(Date.parse('2026-03-08T10:01:00Z'));
+  });
+  it('reads a weekly reset that names its day', () => {
+    const at = Date.parse('2026-12-31T20:00:00Z');
+    expect(usageLimit("You've hit your weekly limit · resets Jan 5 at 6am (America/New_York)", at)).toBe(Date.parse('2027-01-05T11:01:00Z'));
+    expect(usageLimit("You've hit your weekly limit · resets Jan 5, 6am (UTC)", at)).toBe(Date.parse('2027-01-05T06:01:00Z'));
+    // Read again after that day has passed: now, not a year later.
+    const later = Date.parse('2027-01-05T07:00:00Z');
+    expect(usageLimit("You've hit your weekly limit · resets Jan 5, 6am (UTC)", later, at)).toBe(later);
+  });
+  it('waits 15 minutes when the message names no reset time it can read', () => {
+    expect(usageLimit("You've hit your 5-hour limit", now)).toBe(now + 15 * 60_000);
+    expect(usageLimit("You've hit your 5-hour limit · resets 1am", now)).toBe(now + 15 * 60_000);
+    expect(usageLimit("You've hit your 5-hour limit · resets 1am (Mars/Olympus)", now)).toBe(now + 15 * 60_000);
   });
   it('ignores normal results, including long reviews that talk about rate limits', () => {
     expect(usageLimit('```json\n{"verdict":"pass","blocking":[]}\n```', now)).toBeNull();

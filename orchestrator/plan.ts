@@ -498,9 +498,20 @@ export function ownStatusIssue(issues: { number: number; host: string | null }[]
   return issues.find((i) => i.host === host)?.number ?? null;
 }
 
+/** The UTC offset (ms) of time zone `zone` at `ms`. Throws on a name Intl doesn't know. */
+function zoneOffset(ms: number, zone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' }).formatToParts(ms);
+  const p = (type: string) => Number(parts.find((x) => x.type === type)?.value);
+  return Date.UTC(p('year'), p('month') - 1, p('day'), p('hour'), p('minute'), p('second')) - Math.floor(ms / 1000) * 1000;
+}
+
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
 /**
  * When Claude's plan limit stopped a run ("You've hit your 5-hour limit · resets 9am (UTC)"), the time to try
- * again: the reset time when it names one in UTC, otherwise 15 minutes after the message. null for any other result.
+ * again: the reset time when it names one with its time zone, otherwise 15 minutes after the message. null for any
+ * other result. Claude names the zone of the machine it runs on, and a weekly limit may name its day too
+ * ("resets Jan 5 at 6am (America/New_York)").
  * Only a short final message counts, so a review that merely discusses rate limits is never mistaken for one.
  * `at` is when the message was written (its log's last write). The reset is the first such time after it, so a
  * message read again after a restart, once its reset has passed, means "carry on now" instead of the same hour
@@ -509,12 +520,29 @@ export function ownStatusIssue(issues: { number: number; host: string | null }[]
 export function usageLimit(text: string | null | undefined, now = Date.now(), at = now): number | null {
   const t = (text ?? '').trim();
   if (!t || t.length > 300 || !/(hit|reached) your .{0,30}limit|usage limit reached/i.test(t)) return null;
-  const m = t.match(/resets\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(UTC\)/i);
-  if (!m) return Math.max(now, at + 15 * 60_000);
-  const d = new Date(at);
-  d.setUTCHours((Number(m[1]) % 12) + (m[3].toLowerCase() === 'pm' ? 12 : 0), Number(m[2] ?? 0) + 1, 0, 0);
-  if (d.getTime() <= at) d.setUTCDate(d.getUTCDate() + 1);
-  return Math.max(now, d.getTime());
+  const retry = Math.max(now, at + 15 * 60_000);
+  const m = t.match(/resets\s+(?:([a-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,|\s+at)?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)\s*\(([\w+/-]+)\)/i);
+  if (!m) return retry;
+  const [, month, day, hour, minute, half, zone] = m;
+  if (month && !MONTHS.includes(month.toLowerCase())) return retry;
+  const h = (Number(hour) % 12) + (half.toLowerCase() === 'pm' ? 12 : 0);
+  try {
+    const wall = new Date(at + zoneOffset(at, zone)); // `at` on that zone's clock, read through the UTC getters
+    /** The reset `add` days (or years, when it names a day) after the first one it could be. */
+    const reset = (add: number): number => {
+      const clock = month
+        ? Date.UTC(wall.getUTCFullYear() + add, MONTHS.indexOf(month.toLowerCase()), Number(day), h, Number(minute ?? 0) + 1)
+        : Date.UTC(wall.getUTCFullYear(), wall.getUTCMonth(), wall.getUTCDate() + add, h, Number(minute ?? 0) + 1);
+      // Twice, because the offset on the day of the reset can differ from today's (daylight saving).
+      return clock - zoneOffset(clock - zoneOffset(clock, zone), zone);
+    };
+    const first = reset(0);
+    // A named day just behind `at` has passed. Only one far behind it (December's message, January's reset) is next year's.
+    const next = month ? first <= at - 180 * 86_400_000 : first <= at;
+    return Math.max(now, next ? reset(1) : first);
+  } catch {
+    return retry; // a zone Intl doesn't know
+  }
 }
 export const LIMIT_RESUME_PROMPT = "Claude's usage limit stopped you part-way. It has reset now: carry on with the issue from where you stopped.";
 
